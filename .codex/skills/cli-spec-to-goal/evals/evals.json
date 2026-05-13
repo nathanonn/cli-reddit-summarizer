@@ -1,0 +1,37 @@
+{
+  "skill_name": "cli-spec-to-goal",
+  "evals": [
+    {
+      "id": 0,
+      "name": "md-toc",
+      "category": "simple-file-processor",
+      "prompt": "I want to build a CLI tool called `md-toc` that reads a markdown file and prints a table of contents to stdout, extracted from headings.",
+      "expected_output": "Goal trio (GOAL.md + VERIFY.md + PROGRESS.md) under goals/md-toc/, plus a minimal JS scaffold (bin/md-toc.js, src/cli.js, src/errors.js, package.json, AGENTS.md, CLAUDE.md, .gitignore, tests/cli.test.js). Should NOT trigger data storage or cosmiconfig sections. Should NOT include --dry-run (read-only tool).",
+      "files": []
+    },
+    {
+      "id": 1,
+      "name": "gh-notify",
+      "category": "api-wrapping-cli",
+      "prompt": "I want a CLI tool called `gh-notify` that checks GitHub notifications via the GitHub API and displays them. It should support `list`, `mark-read`, and `dismiss` subcommands. It needs a GitHub token to authenticate.",
+      "expected_output": "Goal trio under goals/gh-notify/, scaffold with .env.example documenting GITHUB_TOKEN. GOAL.md should have user stories for each subcommand, --dry-run on mark-read and dismiss (mutating commands), --json on all commands. VERIFY.md should mention GitHub API network access in sandbox section, security checks for token leakage. CLAUDE.md should describe each command's when/input/output.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "name": "time-track",
+      "category": "data-config",
+      "prompt": "I want to build a CLI tool called `time-track` that lets me log time entries, tag them, and generate reports. It should support `start`, `stop`, `log`, `report`, and `config` subcommands. It should remember entries between runs.",
+      "expected_output": "Goal trio under goals/time-track/, scaffold including src/db.js (SQLite via better-sqlite3). GOAL.md TC should mention better-sqlite3, schema in section 11. cosmiconfig should be triggered for report preferences. May trigger multi-goal split (>5 AC). No sandbox needed (local-only). VERIFY.md should have data persistence checks.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "name": "bookmarks",
+      "category": "vague-spec",
+      "prompt": "I want a tool that helps me manage my bookmarks from the terminal.",
+      "expected_output": "Goal trio that is concrete despite the vague input. Skill should ask >6 clarifying questions across rounds. Should recommend subcommands (add, list, search, delete, open). Should trigger data storage (bookmarks need persistence). Final GOAL.md should be specific with concrete AC. Stop condition NOT triggered.",
+      "files": []
+    }
+  ]
+}
