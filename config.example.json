@@ -1,0 +1,19 @@
+{
+  "subreddits": [
+    {
+      "name": "ClaudeCode",
+      "minScore": 10,
+      "minComments": 5
+    },
+    {
+      "name": "OpenAICodex",
+      "minScore": 20
+    }
+  ],
+  "defaults": {
+    "minScore": 10,
+    "minComments": 5,
+    "hoursBack": 24,
+    "commentsPerPost": 10
+  }
+}
