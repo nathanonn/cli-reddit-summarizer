@@ -85,7 +85,10 @@ export interface RedditIdentity {
 
 export async function fetchIdentity(): Promise<RedditIdentity> {
   const token = await ensureAccessToken();
+  return fetchIdentityWithAccessToken(token);
+}
 
+export async function fetchIdentityWithAccessToken(token: string): Promise<RedditIdentity> {
   try {
     const response = await redditAxios.get('https://oauth.reddit.com/api/v1/me', {
       headers: { Authorization: `Bearer ${token}` },

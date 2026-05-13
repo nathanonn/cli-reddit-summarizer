@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import dotenv from 'dotenv';
+import { getAuthStatus, runAuthLogin, runAuthLogout } from './auth.js';
 import { collectSubreddit, dryRunPayload, resolveCollectAllPlans, resolveCollectPlan } from './collect.js';
 import { loadConfig, validateRedditCredentials } from './config.js';
 import { CliError, formatError, toCliError } from './errors.js';
@@ -14,7 +15,7 @@ import { validateDate, validateSubredditName } from './validation.js';
 import { formatCollectAllResults, formatCollectResult, formatLogList, formatPosts, writeHuman, writeJson } from './output.js';
 
 if (process.env.REDDIT_SUMMARIZER_SKIP_DOTENV !== '1') {
-  dotenv.config();
+  dotenv.config(process.env.REDDIT_ENV_PATH ? { path: process.env.REDDIT_ENV_PATH } : undefined);
 }
 
 function packageVersion(): string {
@@ -50,7 +51,55 @@ function addCollectionOptions(command: Command): Command {
     .option('--dry-run', 'validate and preview without Reddit calls or log writes');
 }
 
-function buildProgram(): Command {
+function formatAuthStatus(status: ReturnType<typeof getAuthStatus>): string {
+  const lines = [
+    `Authenticated: ${status.authenticated ? 'yes' : 'no'}`,
+    `Refresh token source: ${status.tokenSource ?? 'not configured'}`,
+    `Client id configured: ${status.hasClientId ? 'yes' : 'no'}`,
+    `Client secret configured: ${status.hasClientSecret ? 'yes' : 'no'}`,
+    `Redirect URI configured: ${status.hasRedirectUri ? 'yes' : 'no'}`,
+    `Username: ${status.username ?? 'unknown'}`,
+    `Auth store: ${status.envPath}`,
+  ];
+  if (status.duplicateLocalRefreshTokenEntries > 0) {
+    lines.push(`Duplicate local refresh-token entries: ${status.duplicateLocalRefreshTokenEntries}`);
+  }
+  if (status.malformedEnvLines.length > 0) {
+    lines.push(`Malformed .env lines: ${status.malformedEnvLines.join(', ')}`);
+  }
+  return lines.join('\n');
+}
+
+function formatAuthLoginResult(result: Awaited<ReturnType<typeof runAuthLogin>>): string {
+  if (!('authenticated' in result)) {
+    return [
+      'Auth login dry run',
+      `Authorization URL: ${result.authorizationUrl}`,
+      `Redirect URI: ${result.redirectUri}`,
+      `Scopes: ${result.scopes.join(' ')}`,
+      `Duration: ${result.duration}`,
+      `Timeout: ${result.timeoutSeconds} seconds`,
+      'No browser, callback server, token exchange, identity check, or .env write would occur.',
+    ].join('\n');
+  }
+
+  return [`Authenticated as ${result.username}`, `Stored refresh token in ${result.storage}`, `Scopes: ${result.scopes.join(' ')}`].join('\n');
+}
+
+function formatAuthLogoutResult(result: Awaited<ReturnType<typeof runAuthLogout>>): string {
+  if (result.dryRun) {
+    const planned = result.wouldClear && result.wouldClear.length > 0 ? result.wouldClear.join(', ') : 'nothing';
+    return [`Auth logout dry run`, `Would clear: ${planned}`, `Auth store: ${result.envPath}`, `Would revoke token: no`].join('\n');
+  }
+
+  return [
+    result.cleared ? 'Cleared local Reddit refresh token.' : 'No local Reddit refresh token was configured.',
+    `Revoked with Reddit: ${result.revoked ? 'yes' : 'no'}`,
+    'Cleared in-process access-token cache.',
+  ].join('\n');
+}
+
+function buildProgram(argv = process.argv): Command {
   const program = new Command();
 
   program
@@ -62,7 +111,11 @@ function buildProgram(): Command {
     .exitOverride()
     .configureOutput({
       writeOut: (value) => fs.writeSync(1, value),
-      writeErr: (value) => fs.writeSync(2, value),
+      writeErr: (value) => {
+        if (!wantsJson(argv)) {
+          fs.writeSync(2, value);
+        }
+      },
     })
     .showHelpAfterError(false)
     .showSuggestionAfterError(false);
@@ -172,6 +225,81 @@ function buildProgram(): Command {
       globals.json ? writeJson(posts) : writeHuman(formatPosts(posts));
     });
 
+  const auth = program
+    .command('auth')
+    .description('Manage local Reddit OAuth authentication without printing secrets.')
+    .addHelpText(
+      'after',
+      `
+Commands:
+  login   Complete Reddit OAuth using a temporary loopback callback server.
+  status  Inspect redacted local auth state.
+  logout  Clear the locally stored refresh token.
+
+Auth data is stored in .env by default. Use --json for machine-readable output.`,
+    );
+
+  auth
+    .command('login')
+    .description('Obtain and store a Reddit refresh token using Authorization Code OAuth.')
+    .option('--timeout-seconds <n>', 'seconds to wait for the loopback OAuth callback before exit code 1', parseInteger, String(120))
+    .option('--no-open', 'print the authorization URL without opening a browser')
+    .option('--dry-run', 'validate config and preview the OAuth URL without side effects')
+    .addHelpText(
+      'after',
+      `
+Requires REDDIT_CLIENT_ID, REDDIT_CLIENT_SECRET, and REDDIT_REDIRECT_URI.
+The redirect URI must be a loopback http URL such as http://127.0.0.1:8910/callback.
+On success, REDDIT_REFRESH_TOKEN and REDDIT_USERNAME are stored in .env without printing token values.
+Exit codes: 0 success, 1 config/auth/network/timeout error, 2 usage error.`,
+    )
+    .action(async (options: { timeoutSeconds?: string; open?: boolean; dryRun?: boolean }, command: Command) => {
+      const globals = command.optsWithGlobals() as { json?: boolean };
+      const result = await runAuthLogin({
+        dryRun: Boolean(options.dryRun),
+        timeoutSeconds: options.timeoutSeconds,
+        openBrowser: options.open !== false,
+        diagnostics: (message) => fs.writeSync(2, `${message}\n`),
+      });
+      globals.json ? writeJson(result) : writeHuman(formatAuthLoginResult(result));
+    });
+
+  auth
+    .command('status')
+    .description('Show redacted Reddit auth status without contacting Reddit.')
+    .addHelpText(
+      'after',
+      `
+Reads environment variables and .env, then reports whether a refresh token is configured.
+No token values or client secrets are printed. Exit codes: 0 authenticated, 1 not authenticated, 2 usage error.`,
+    )
+    .action((_options: unknown, command: Command) => {
+      const globals = command.optsWithGlobals() as { json?: boolean };
+      const status = getAuthStatus();
+      globals.json ? writeJson(status) : writeHuman(formatAuthStatus(status));
+      if (!status.authenticated) {
+        process.exitCode = 1;
+      }
+    });
+
+  auth
+    .command('logout')
+    .description('Clear the locally stored Reddit refresh token.')
+    .option('--dry-run', 'preview local auth state that would be cleared without modifying .env')
+    .option('--revoke', 'revoke the refresh token with Reddit before clearing local state')
+    .addHelpText(
+      'after',
+      `
+By default this removes REDDIT_REFRESH_TOKEN from .env, preserves unrelated entries, and clears the in-process token cache.
+With --revoke, the refresh token is posted to Reddit's revoke endpoint before local cleanup.
+No token values or client secrets are printed. Exit codes: 0 success, 1 auth/network/filesystem error, 2 usage error.`,
+    )
+    .action(async (options: { dryRun?: boolean; revoke?: boolean }, command: Command) => {
+      const globals = command.optsWithGlobals() as { json?: boolean };
+      const result = await runAuthLogout({ dryRun: Boolean(options.dryRun), revoke: Boolean(options.revoke) });
+      globals.json ? writeJson(result) : writeHuman(formatAuthLogoutResult(result));
+    });
+
   program.command('health').description('Check Reddit credentials and API connectivity.').action(async (_options: unknown, command: Command) => {
     const globals = command.optsWithGlobals() as { json?: boolean };
     validateRedditCredentials();
@@ -226,7 +354,7 @@ function handleError(error: unknown, json: boolean, debug: boolean): void {
 }
 
 export async function main(argv = process.argv): Promise<void> {
-  const program = buildProgram();
+  const program = buildProgram(argv);
 
   if (argv.length <= 2) {
     fs.writeSync(1, program.helpInformation());

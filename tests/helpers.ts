@@ -17,6 +17,8 @@ function childEnv(overrides: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     'REDDIT_CLIENT_SECRET',
     'REDDIT_USERNAME',
     'REDDIT_REFRESH_TOKEN',
+    'REDDIT_REDIRECT_URI',
+    'REDDIT_ENV_PATH',
     'REDDIT_SUBREDDITS',
     'REDDIT_DEFAULT_MIN_SCORE',
     'REDDIT_DEFAULT_MIN_COMMENTS',
